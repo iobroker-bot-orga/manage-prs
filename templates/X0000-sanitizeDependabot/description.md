@@ -1,4 +1,4 @@
-Updates for dependabot setup
+Sanitize Dependabot configuration
 [German description can be found below](#deutsche-beschreibung) | [Deutsche Beschreibung weiter unten](#deutsche-beschreibung)
 
 ## General information 
@@ -17,11 +17,11 @@ And **THANKS A LOT** for maintaining this adapter from me and all users.
 
 ## Changes provided by this PR
 
-This PR reviews and optimizes the Dependabot configuration in `.github/dependabot.yml` to improve scheduling and increase the number of allowed concurrent pull requests.
+This PR sanitizes the Dependabot configuration in `.github/dependabot.yml` to ensure correct configuration, improved scheduling, and proper handling of all package ecosystems.
 
 ### Problem
 
-Running Dependabot using the monthly schedule results in running the job on the first day of every month. This generates a high load on GitHub systems and causes noticeable delays in running workflows. Additionally, the default limit of 5 open pull requests is often too small, resulting in failing updates due to delayed required updates for some packages.
+Dependabot configurations in ioBroker adapter repositories often have one or more of the following issues: monthly schedules that cause high load on GitHub on the first of every month, low PR limits that block updates, missing `github-actions` blocks, missing `@types/node` ignore rules, and multiple fragmented npm blocks that could be consolidated.
 
 ### Solution
 
@@ -34,7 +34,9 @@ This PR applied the following corrections to `.github/dependabot.yml`:
 - Reduced load on GitHub infrastructure by distributing Dependabot runs across the month
 - Faster workflow execution due to reduced system congestion
 - More dependency updates can be processed in parallel
-- Better handling of repositories with multiple package locations
+- GitHub Actions workflow dependencies are kept up to date
+- Major Node.js type updates are not accidentally bumped by Dependabot
+- Cleaner configuration with a single npm block covering all package locations
 
 ### Reference
 
@@ -44,11 +46,11 @@ For more information about Dependabot configuration options, see the [GitHub Dep
 
 ## Deutsche Beschreibung
 
-Diese PR überprüft und optimiert die Dependabot-Konfiguration in `.github/dependabot.yml`, um die Zeitplanung zu verbessern und die Anzahl der gleichzeitig erlaubten Pull Requests zu erhöhen.
+Diese PR bereinigt die Dependabot-Konfiguration in `.github/dependabot.yml`, um eine korrekte Konfiguration, verbessertes Scheduling und die richtige Behandlung aller Paket-Ökosysteme sicherzustellen.
 
 ### Problem
 
-Die Ausführung von Dependabot mit monatlichem Zeitplan führt dazu, dass der Job am ersten Tag jedes Monats ausgeführt wird. Dies erzeugt eine hohe Last auf den GitHub-Systemen und verursacht spürbare Verzögerungen bei der Ausführung von Workflows. Zusätzlich ist das Standardlimit von 5 offenen Pull Requests oft zu klein, was zu fehlgeschlagenen Updates führt, da erforderliche Aktualisierungen für einige Pakete verzögert werden.
+Dependabot-Konfigurationen in ioBroker Adapter-Repositories haben häufig eines oder mehrere der folgenden Probleme: Monatliche Zeitpläne, die am ersten eines jeden Monats eine hohe Last auf GitHub verursachen, zu niedrige PR-Limits, die Updates blockieren, fehlende `github-actions`-Blöcke, fehlende `@types/node`-Ignore-Regeln sowie mehrere fragmentierte npm-Blöcke, die konsolidiert werden könnten.
 
 ### Lösung
 
@@ -61,7 +63,9 @@ Diese PR hat die folgenden Korrekturen an `.github/dependabot.yml` durchgeführt
 - Reduzierte Last auf die GitHub-Infrastruktur durch Verteilung der Dependabot-Läufe über den Monat
 - Schnellere Workflow-Ausführung aufgrund reduzierter Systemauslastung
 - Mehr Abhängigkeits-Updates können parallel verarbeitet werden
-- Bessere Handhabung von Repositories mit mehreren Paket-Standorten
+- GitHub Actions Workflow-Abhängigkeiten werden aktuell gehalten
+- Major Node.js Typ-Updates werden nicht versehentlich durch Dependabot aktualisiert
+- Sauberere Konfiguration mit einem einzigen npm-Block, der alle Paketstandorte abdeckt
 
 ### Referenz
 
