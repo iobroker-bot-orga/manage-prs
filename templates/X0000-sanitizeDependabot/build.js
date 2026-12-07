@@ -398,9 +398,10 @@ YAML.visit(doc, {
 // Step 5: Ensure a blank line before every `- package-ecosystem:` block
 // ---------------------------------------------------------------------------
 let output = doc.toString();
-// Replace any run of newlines before a `  - package-ecosystem:` line with exactly
-// two newlines (= one blank separator line), regardless of how many were there before.
-const outputWithBlankLines = output.replace(/\n+(\s+- package-ecosystem:)/g, '\n\n$1');
+// Add a blank line before each `- package-ecosystem:` only when there is not already
+// one. The pattern matches a non-newline character immediately before the newline that
+// precedes the block, meaning there is no blank line there yet.
+const outputWithBlankLines = output.replace(/([^\n])\n(\s+- package-ecosystem:)/g, '$1\n\n$2');
 if (outputWithBlankLines !== output) {
     output = outputWithBlankLines;
     applied.blankLines = true;
