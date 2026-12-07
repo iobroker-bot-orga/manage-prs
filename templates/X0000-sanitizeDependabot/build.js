@@ -69,6 +69,7 @@ const applied = {
     ignoreTypesNode: false,      // (7) @types/node semver-major ignore clause added
     addGithubActions: false,     // (8) github-actions block added
     githubActionsCooldown: false,// (9) cooldown added/updated in existing github-actions block
+    reorder: false,              // (10) blocks reordered: npm first, github-actions second
 };
 
 /**
@@ -218,6 +219,13 @@ for (let index = 0; index < updatesNode.items.length; index++) {
             const dirs = doc.createNode([]);
             dirs.add(singleQuotedScalar('**/*'));
             update.set('directories', dirs);
+            // Move directories to be the first entry after package-ecosystem
+            const pkgEcoIdx = update.items.findIndex(p => p.key && p.key.value === 'package-ecosystem');
+            const dirsIdx = update.items.findIndex(p => p.key && p.key.value === 'directories');
+            if (pkgEcoIdx !== -1 && dirsIdx !== -1 && dirsIdx !== pkgEcoIdx + 1) {
+                const [dirsPair] = update.items.splice(dirsIdx, 1);
+                update.items.splice(pkgEcoIdx + 1, 0, dirsPair);
+            }
             applied.multiDir = true;
         }
 
@@ -342,6 +350,26 @@ if (!hasGithubActionsBlock) {
 }
 
 // ---------------------------------------------------------------------------
+// Step 4: Reorder blocks — npm first, github-actions second, others after
+// ---------------------------------------------------------------------------
+{
+    const npmBlocks = updatesNode.items.filter(u => u.get('package-ecosystem') === 'npm');
+    const gaBlocks = updatesNode.items.filter(u => u.get('package-ecosystem') === 'github-actions');
+    const otherBlocks = updatesNode.items.filter(u => {
+        const eco = u.get('package-ecosystem');
+        return eco !== 'npm' && eco !== 'github-actions';
+    });
+    const newOrder = [...npmBlocks, ...gaBlocks, ...otherBlocks];
+    const orderChanged = newOrder.some((block, i) => block !== updatesNode.items[i]);
+    if (orderChanged) {
+        updatesNode.items.length = 0;
+        updatesNode.items.push(...newOrder);
+        applied.reorder = true;
+        console.log('✔️ Reordered blocks: npm first, github-actions second, others follow');
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Detect pre-existing double quoted strings (created nodes are QUOTE_SINGLE).
 // ---------------------------------------------------------------------------
 let hadDoubleQuotes = false;
@@ -446,6 +474,11 @@ function updatePrBody(appliedChanges) {
             flag: 'githubActionsCooldown',
             en: '**GitHub Actions Cooldown**: Adds or updates `cooldown: default-days: 7` in the `github-actions` block. This prevents Dependabot from opening pull requests for GitHub Actions updates that were recently published, reducing noise from rapid patch releases.',
             de: '**GitHub Actions Cooldown**: Fügt `cooldown: default-days: 7` im `github-actions`-Block hinzu oder aktualisiert diesen. Dadurch werden Pull Requests für kürzlich veröffentlichte GitHub Actions Updates verhindert, was das Rauschen durch schnelle Patch-Releases reduziert.',
+        },
+        {
+            flag: 'reorder',
+            en: '**Block Order Normalized**: The update blocks have been reordered so that the `npm` block appears first, followed by `github-actions`, with any other blocks afterwards. This ensures a consistent and predictable structure across all ioBroker adapter repositories.',
+            de: '**Block-Reihenfolge normalisiert**: Die Update-Blöcke wurden so umsortiert, dass der `npm`-Block zuerst erscheint, gefolgt von `github-actions`, und alle weiteren Blöcke danach. Dies sorgt für eine konsistente und vorhersehbare Struktur in allen ioBroker Adapter-Repositories.',
         },
     ];
 
