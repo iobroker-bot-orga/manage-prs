@@ -215,17 +215,19 @@ for (let index = 0; index < updatesNode.items.length; index++) {
         const directoriesExisting = update.get('directories');
         if ((directory !== undefined && directory !== null) && (directoriesExisting === undefined || directoriesExisting === null)) {
             console.log(`✔️ Converting directory: '${directory}' to directories: ['**/*']`);
+            // Find package-ecosystem position BEFORE deleting anything
+            const pkgEcoIdx = update.items.findIndex(p => {
+                const k = p.key;
+                return k === 'package-ecosystem' || (k && k.value === 'package-ecosystem');
+            });
             update.delete('directory');
             const dirs = doc.createNode([]);
             dirs.add(singleQuotedScalar('**/*'));
-            update.set('directories', dirs);
-            // Move directories to be the first entry after package-ecosystem
-            const pkgEcoIdx = update.items.findIndex(p => p.key && p.key.value === 'package-ecosystem');
-            const dirsIdx = update.items.findIndex(p => p.key && p.key.value === 'directories');
-            if (pkgEcoIdx !== -1 && dirsIdx !== -1 && dirsIdx !== pkgEcoIdx + 1) {
-                const [dirsPair] = update.items.splice(dirsIdx, 1);
-                update.items.splice(pkgEcoIdx + 1, 0, dirsPair);
-            }
+            // Build the pair manually and splice it right after package-ecosystem
+            const keyNode = doc.createNode('directories');
+            const dirsPair = new YAML.Pair(keyNode, dirs);
+            const insertAt = pkgEcoIdx !== -1 ? pkgEcoIdx + 1 : 1;
+            update.items.splice(insertAt, 0, dirsPair);
             applied.multiDir = true;
         }
 
