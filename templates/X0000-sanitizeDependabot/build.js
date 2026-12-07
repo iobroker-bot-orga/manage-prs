@@ -70,6 +70,7 @@ const applied = {
     addGithubActions: false,     // (8) github-actions block added
     githubActionsCooldown: false,// (9) cooldown added/updated in existing github-actions block
     reorder: false,              // (10) blocks reordered: npm first, github-actions second
+    blankLines: false,           // (11) blank line added before each - package-ecosystem: block
 };
 
 /**
@@ -384,15 +385,7 @@ YAML.visit(doc, {
 });
 applied.quotes = hadDoubleQuotes;
 
-const anyChange = Object.values(applied).some(Boolean);
-
-if (!anyChange) {
-    console.log('\nⓘ No changes required - dependabot.yml already matches the desired setup.');
-    console.log('ⓘ No PR will be created (comment-only or whitespace-only differences are ignored).');
-    process.exit(0);
-}
-
-// Normalize all double quoted strings to single quotes.
+// Normalize all double quoted strings to single quotes (safe no-op when none present).
 YAML.visit(doc, {
     Scalar(key, node) {
         if (node.type === 'QUOTE_DOUBLE') {
@@ -401,8 +394,29 @@ YAML.visit(doc, {
     },
 });
 
-// Write updated dependabot.yml - doc.toString() preserves all existing comments.
-fs.writeFileSync(dependabotPath, doc.toString(), 'utf8');
+// ---------------------------------------------------------------------------
+// Step 5: Ensure a blank line before every `- package-ecosystem:` block
+// ---------------------------------------------------------------------------
+let output = doc.toString();
+// Replace any run of newlines before a `  - package-ecosystem:` line with exactly
+// two newlines (= one blank separator line), regardless of how many were there before.
+const outputWithBlankLines = output.replace(/\n+(\s+- package-ecosystem:)/g, '\n\n$1');
+if (outputWithBlankLines !== output) {
+    output = outputWithBlankLines;
+    applied.blankLines = true;
+    console.log('✔️ Added blank lines before package-ecosystem blocks');
+}
+
+const anyChange = Object.values(applied).some(Boolean);
+
+if (!anyChange) {
+    console.log('\nⓘ No changes required - dependabot.yml already matches the desired setup.');
+    console.log('ⓘ No PR will be created (comment-only or whitespace-only differences are ignored).');
+    process.exit(0);
+}
+
+// Write updated dependabot.yml - output preserves all existing comments.
+fs.writeFileSync(dependabotPath, output, 'utf8');
 console.log(`\n✔️ ${dependabotPath} updated successfully.`);
 
 // ---------------------------------------------------------------------------
@@ -481,6 +495,11 @@ function updatePrBody(appliedChanges) {
             flag: 'reorder',
             en: '**Block Order Normalized**: The update blocks have been reordered so that the `npm` block appears first, followed by `github-actions`, with any other blocks afterwards. This ensures a consistent and predictable structure across all ioBroker adapter repositories.',
             de: '**Block-Reihenfolge normalisiert**: Die Update-Blöcke wurden so umsortiert, dass der `npm`-Block zuerst erscheint, gefolgt von `github-actions`, und alle weiteren Blöcke danach. Dies sorgt für eine konsistente und vorhersehbare Struktur in allen ioBroker Adapter-Repositories.',
+        },
+        {
+            flag: 'blankLines',
+            en: '**Blank Line Before Each Block**: Ensures that each `- package-ecosystem:` entry in the `updates` list is preceded by a blank line. This improves readability of the configuration file.',
+            de: '**Leerzeile vor jedem Block**: Stellt sicher, dass jedem `- package-ecosystem:`-Eintrag in der `updates`-Liste eine Leerzeile vorangestellt wird. Dies verbessert die Lesbarkeit der Konfigurationsdatei.',
         },
     ];
 
