@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const https = require('node:https');
+const { execSync } = require('node:child_process');
 
 // Constants
 const COPYRIGHT_YEAR = '2026';
@@ -20,6 +21,23 @@ const COPYRIGHT_LINE = `Copyright (c) ${COPYRIGHT_YEAR} ${COMMUNITY_ADAPTERS_NAM
 const COPYRIGHT_REGEX = /^Copyright\s+\(c\)/mi;
 const WIP_HEADER_REGEX = /^\*\*WORK IN PROGRESS\*\*$/i;
 const COMMUNITY_COPYRIGHT_REGEX = /Copyright\s+\(c\)\s+\d{4}(?:-\d{4})?\s+iobroker-community-adapters/i;
+
+// npm packages to ensure/update in devDependencies (add new entries here)
+const REQUIRED_DEV_DEPENDENCIES = [
+    '@alcalzone/release-script',
+    '@alcalzone/release-script-plugin-iobroker',
+    '@alcalzone/release-script-plugin-license',
+    '@alcalzone/release-script-plugin-manual-review',
+    '@iobroker/adapter-dev',
+    '@iobroker/eslint-config',
+    '@iobroker/testing',
+    '@iobroker/types',
+];
+
+// npm packages to ensure/update in dependencies (add new entries here)
+const REQUIRED_DEPENDENCIES = [
+    '@iobroker/adapter-core',
+];
 
 // GitHub raw URLs for referenced files
 const AUTO_MERGE_CONFIG_URL = 'https://raw.githubusercontent.com/iobroker-bot-orga/action-automerge-dependabot/main/.github/auto-merge.example.yml';
@@ -964,6 +982,12 @@ function buildExplanations() {
         de.push(`### Changelog-Verwaltung\n\nCHANGELOG_OLD.md wurde erstellt, um ältere Changelog-Einträge zu speichern und das Haupt-Changelog in README.md übersichtlich zu halten.`);
     }
 
+    const hasNpmDepChange = appliedChanges.en.some(c => c.includes('devDependencies') || (c.includes('dependencies') && !c.includes('js-controller') && !c.includes('admin')));
+    if (hasNpmDepChange) {
+        en.push(`### npm Dependency Updates\n\nCertain npm packages in \`devDependencies\` and/or \`dependencies\` have been added or updated to the latest available version. The \`package-lock.json\` has been regenerated accordingly. Keeping these packages up to date ensures compatibility with current tooling and reduces security exposure from outdated transitive dependencies.`);
+        de.push(`### npm-Abhängigkeitsaktualisierungen\n\nBestimmte npm-Pakete in \`devDependencies\` und/oder \`dependencies\` wurden auf die neueste verfügbare Version hinzugefügt oder aktualisiert. Die \`package-lock.json\` wurde entsprechend neu generiert. Die Aktualisierung dieser Pakete stellt die Kompatibilität mit aktuellen Werkzeugen sicher und reduziert Sicherheitsrisiken durch veraltete transitive Abhängigkeiten.`);
+    }
+
     const hasNodejsVersionChange = appliedChanges.en.some(c => c.includes('engines.node'));
     if (hasNodejsVersionChange) {
         en.push(`### Node.js Version Requirement\n\nThe \`engines.node\` field in package.json has been added or updated to require Node.js >= ${MIN_NODEJS_VERSION}. This minimum version is required for compatibility with the current ioBroker ecosystem and ensures the adapter runs on a supported, actively maintained Node.js release.`);
@@ -983,9 +1007,131 @@ function buildExplanations() {
 }
 
 /**
+ * Fetch the latest published version of an npm package
+ */
+async function fetchNpmLatestVersion(packageName) {
+    const encoded = packageName.replace(/\//g, '%2F');
+    const url = `https://registry.npmjs.org/${encoded}/latest`;
+    const data = await fetchUrl(url);
+    return JSON.parse(data).version;
+}
+
+/**
+ * Ensure a set of packages exists in packageJson[field] and is at least at the latest npm version.
+ * @param {object} packageJson - parsed package.json (mutated in place)
+ * @param {string[]} packages  - package names from REQUIRED_DEV_DEPENDENCIES / REQUIRED_DEPENDENCIES
+ * @param {string}  field      - 'dependencies' or 'devDependencies'
+ * @param {Map<string,string>} latestVersions - package → latest version string
+ * @returns {boolean} true if any change was made
+ */
+function applyPackageUpdates(packageJson, packages, field, latestVersions) {
+    if (!packageJson[field]) {
+        packageJson[field] = {};
+    }
+
+    let changed = false;
+
+    for (const pkg of packages) {
+        const latest = latestVersions.get(pkg);
+        if (!latest) {
+            console.log(`ⓘ Latest version for ${pkg} unknown, skipping.`);
+            continue;
+        }
+
+        const wanted = `^${latest}`;
+        const existing = packageJson[field][pkg];
+
+        if (!existing) {
+            packageJson[field][pkg] = wanted;
+            console.log(`✔️ Added ${pkg}@${wanted} to ${field}.`);
+            changed = true;
+            trackChange(
+                `**package.json**: Added \`${pkg}\` (\`${wanted}\`) to \`${field}\``,
+                `**package.json**: \`${pkg}\` (\`${wanted}\`) zu \`${field}\` hinzugefügt`
+            );
+        } else {
+            const existingVersion = extractVersion(existing);
+            if (existingVersion && compareVersions(existingVersion, latest) < 0) {
+                packageJson[field][pkg] = wanted;
+                console.log(`✔️ Updated ${pkg} in ${field} from ${existing} to ${wanted}.`);
+                changed = true;
+                trackChange(
+                    `**package.json**: Updated \`${pkg}\` in \`${field}\` from \`${existing}\` to \`${wanted}\``,
+                    `**package.json**: \`${pkg}\` in \`${field}\` von \`${existing}\` auf \`${wanted}\` aktualisiert`
+                );
+            } else {
+                console.log(`ⓘ ${pkg} in ${field} is already ${existing} (latest: ${latest}), no update needed.`);
+            }
+        }
+    }
+
+    return changed;
+}
+
+/**
+ * Check and update managed npm packages in package.json, then regenerate package-lock.json
+ */
+function updateNpmDependencies(latestVersions) {
+    const packageJsonPath = './package.json';
+
+    if (!fs.existsSync(packageJsonPath)) {
+        console.log(`ⓘ ${packageJsonPath} does not exist, skipping npm dependency update.`);
+        return;
+    }
+
+    let packageJson;
+    try {
+        packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    } catch (err) {
+        console.error(`❌ Error parsing ${packageJsonPath}: ${err.message}`);
+        return;
+    }
+
+    const devChanged = applyPackageUpdates(packageJson, REQUIRED_DEV_DEPENDENCIES, 'devDependencies', latestVersions);
+    const depsChanged = applyPackageUpdates(packageJson, REQUIRED_DEPENDENCIES, 'dependencies', latestVersions);
+
+    if (devChanged || depsChanged) {
+        fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n', 'utf8');
+        regeneratePackageLock();
+    }
+}
+
+/**
+ * Regenerate package-lock.json without touching node_modules
+ */
+function regeneratePackageLock() {
+    if (!fs.existsSync('./package.json')) {
+        console.log(`ⓘ package.json not found, skipping package-lock.json regeneration.`);
+        return;
+    }
+
+    console.log(`ⓘ Regenerating package-lock.json...`);
+    try {
+        execSync('npm install --package-lock-only --ignore-scripts', { stdio: 'inherit' });
+        console.log(`✔️ package-lock.json regenerated.`);
+    } catch (err) {
+        console.error(`❌ Failed to regenerate package-lock.json: ${err.message}`);
+    }
+}
+
+/**
  * Main async entry point
  */
 async function main() {
+    // Fetch latest npm versions for all managed packages
+    console.log('ⓘ Fetching latest npm versions...');
+    const allManagedPackages = [...REQUIRED_DEV_DEPENDENCIES, ...REQUIRED_DEPENDENCIES];
+    const latestVersions = new Map();
+    await Promise.all(allManagedPackages.map(async pkg => {
+        try {
+            const version = await fetchNpmLatestVersion(pkg);
+            latestVersions.set(pkg, version);
+            console.log(`✔️ ${pkg}: latest is ${version}`);
+        } catch (err) {
+            console.error(`❌ Could not fetch latest version for ${pkg}: ${err.message}`);
+        }
+    }));
+
     // Fetch example files from GitHub at runtime
     console.log('ⓘ Fetching reference files from GitHub...');
 
@@ -1021,6 +1167,7 @@ async function main() {
     updateReadme();
     updateLicense();
     updatePackageJson();
+    updateNpmDependencies(latestVersions);
     updateIoPackageJson();
     createChangelogOld();
     removeOldWorkflowFile();
