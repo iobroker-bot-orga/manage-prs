@@ -24,7 +24,61 @@ const parameterData = args[2] || '';
 // Check if dependabot.yml exists
 const dependabotPath = '.github/dependabot.yml';
 if (!fs.existsSync(dependabotPath)) {
-    console.log('ⓘ No dependabot.yml found - skipping this repository');
+    console.log('ⓘ No dependabot.yml found - creating a new configuration');
+
+    // Ensure .github directory exists
+    const githubDir = path.dirname(dependabotPath);
+    if (!fs.existsSync(githubDir)) {
+        fs.mkdirSync(githubDir, { recursive: true });
+    }
+
+    // Generate a randomized cron schedule for the new file
+    const newRandomDay = Math.floor(Math.random() * 27) + 2; // 2 to 28
+    const newRandomHour = Math.floor(Math.random() * 3) + 1; // 1 to 3
+    const newRandomMinute = Math.floor(Math.random() * 60);  // 0 to 59
+    const newCron = `${newRandomMinute} ${newRandomHour} ${newRandomDay} * *`;
+
+    const newContent = [
+        "version: 2",
+        "updates:",
+        "",
+        "  - package-ecosystem: 'npm'",
+        "    directories:",
+        "      - '**/*'",
+        "    schedule:",
+        "      interval: 'cron'",
+        "      timezone: 'Europe/Berlin'",
+        `      cronjob: '${newCron}'`,
+        "    open-pull-requests-limit: 25",
+        "    ignore:",
+        "      - dependency-name: '@types/node'",
+        "        update-types:",
+        "          - version-update:semver-major",
+        "",
+        "  - package-ecosystem: 'github-actions'",
+        "    directory: '/'",
+        "    schedule:",
+        "      interval: 'cron'",
+        "      timezone: 'Europe/Berlin'",
+        `      cronjob: '${newCron}'`,
+        "    open-pull-requests-limit: 15",
+        "    cooldown:",
+        "      default-days: 7",
+        "",
+    ].join("\n");
+
+    fs.writeFileSync(dependabotPath, newContent, 'utf8');
+    console.log(`✔️ ${dependabotPath} created successfully.`);
+
+    // Build a minimal applied object for the PR body and exit
+    const appliedNew = {
+        schedule: false, limit: false, timezone: false, multiDir: false, syntax: false,
+        quotes: false, mergeNpm: false, ignoreTypesNode: false, addGithubActions: false,
+        githubActionsCooldown: false, reorder: false, blankLines: false,
+        setupNew: true,
+    };
+    updatePrBody(appliedNew);
+    console.log(`\n✔️ processing completed (template: ${templateName}, repository: ${repositoryName})`);
     process.exit(0);
 }
 
@@ -71,6 +125,7 @@ const applied = {
     githubActionsCooldown: false,// (9) cooldown added/updated in existing github-actions block
     reorder: false,              // (10) blocks reordered: npm first, github-actions second
     blankLines: false,           // (11) blank line added before each - package-ecosystem: block
+    setupNew: false,             // (12) new dependabot.yml created from scratch
 };
 
 /**
@@ -501,6 +556,11 @@ function updatePrBody(appliedChanges) {
             flag: 'blankLines',
             en: '**Blank Line Before Each Block**: Ensures that each `- package-ecosystem:` entry in the `updates` list is preceded by a blank line. This improves readability of the configuration file.',
             de: '**Leerzeile vor jedem Block**: Stellt sicher, dass jedem `- package-ecosystem:`-Eintrag in der `updates`-Liste eine Leerzeile vorangestellt wird. Dies verbessert die Lesbarkeit der Konfigurationsdatei.',
+        },
+        {
+            flag: 'setupNew',
+            en: '**New Dependabot Configuration Created**: No `.github/dependabot.yml` was found in this repository. A new configuration has been created with an `npm` block (covering all directories via `**/*`, with a 25 PR limit and `@types/node` semver-major ignore) and a `github-actions` block (with a 15 PR limit and a 7-day cooldown). Both blocks use a randomized monthly cron schedule in the `Europe/Berlin` timezone.',
+            de: '**Neue Dependabot-Konfiguration erstellt**: In diesem Repository wurde keine `.github/dependabot.yml` gefunden. Eine neue Konfiguration wurde erstellt mit einem `npm`-Block (der alle Verzeichnisse via `**/*` abdeckt, mit einem PR-Limit von 25 und einer `@types/node` Semver-Major-Ignore-Regel) und einem `github-actions`-Block (mit einem PR-Limit von 15 und einem 7-Tage-Cooldown). Beide Blöcke verwenden einen randomisierten monatlichen Cron-Zeitplan in der Zeitzone `Europe/Berlin`.',
         },
     ];
 

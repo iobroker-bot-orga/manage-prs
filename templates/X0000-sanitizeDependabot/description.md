@@ -21,7 +21,7 @@ This PR sanitizes the Dependabot configuration in `.github/dependabot.yml` to en
 
 ### Problem
 
-Dependabot configurations in ioBroker adapter repositories often have one or more of the following issues: monthly schedules that cause high load on GitHub on the first of every month, low PR limits that block updates, missing `github-actions` blocks, missing `@types/node` ignore rules, and multiple fragmented npm blocks that could be consolidated.
+ioBroker adapter repositories may be missing a Dependabot configuration entirely, or existing configurations may have one or more of the following issues: monthly schedules that cause high load on GitHub on the first of every month, low PR limits that block updates, missing `github-actions` blocks, missing `@types/node` ignore rules, and multiple fragmented npm blocks that could be consolidated.
 
 ### Solution
 
