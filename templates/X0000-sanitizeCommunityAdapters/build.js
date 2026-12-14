@@ -13,6 +13,7 @@ const COPYRIGHT_YEAR = '2026';
 const JS_CONTROLLER_VERSION = '7.2.5';
 const ADMIN_VERSION = '8.3.5';
 const MIN_NODEJS_VERSION = '22.19.0';
+const MIN_NODE_JOB_VERSION = 24; // minimum major Node.js version for single-value job steps
 
 const COMMUNITY_ADAPTERS_NAME = 'iobroker-community-adapters';
 const COMMUNITY_ADAPTERS_EMAIL = 'iobroker-community-adapters@gmx.de';
@@ -832,6 +833,72 @@ function createChangelogOld() {
 }
 
 /**
+ * Update node-version entries in test-and-release.yml to at least MIN_NODE_JOB_VERSION.
+ *
+ * Handles two forms:
+ *   bare value  –  node-version: 20.x          (direct job step)
+ *   single-item –  node-version: [14.x]         (single-element matrix array)
+ *
+ * NOT touched:
+ *   matrix references  –  node-version: ${{ matrix.node-version }}
+ *   multi-element arrays – node-version: [18.x, 20.x, 22.x]
+ *   non-numeric values –  node-version: lts/*, node
+ *   versions already >= MIN_NODE_JOB_VERSION (never downgraded)
+ */
+function updateWorkflowNodeVersion() {
+    const workflowPath = '.github/workflows/test-and-release.yml';
+
+    if (!fs.existsSync(workflowPath)) {
+        console.log(`ⓘ ${workflowPath} does not exist, skipping node-version update.`);
+        return;
+    }
+
+    let content = fs.readFileSync(workflowPath, 'utf8');
+    let changed = false;
+
+    function replaceVersion(version) {
+        const major = parseInt(version.split('.')[0], 10);
+        if (isNaN(major) || major >= MIN_NODE_JOB_VERSION) return null;
+        return `${MIN_NODE_JOB_VERSION}.x`;
+    }
+
+    // Pattern 1: bare value  →  node-version: '20.x'  /  node-version: 20
+    content = content.replace(
+        /^(\s*node-version:\s*)(['"]?)(\d[\d.x]*)(['"]?)(\s*(?:#.*)?)$/gm,
+        (match, prefix, openQ, version, closeQ, suffix) => {
+            const updated = replaceVersion(version);
+            if (!updated) return match;
+            changed = true;
+            console.log(`✔️ ${workflowPath}: node-version "${version}" → "${updated}"`);
+            return `${prefix}${openQ}${updated}${closeQ}${suffix}`;
+        }
+    );
+
+    // Pattern 2: single-element array  →  node-version: [14.x]  /  node-version: ['14.x']
+    // A single-element array has no comma between [ and ].
+    content = content.replace(
+        /^(\s*node-version:\s*\[)(['"]?)(\d[\d.x]*)(['"]?)(\]\s*(?:#.*)?)$/gm,
+        (match, prefix, openQ, version, closeQ, suffix) => {
+            const updated = replaceVersion(version);
+            if (!updated) return match;
+            changed = true;
+            console.log(`✔️ ${workflowPath}: node-version [${version}] → [${updated}]`);
+            return `${prefix}${openQ}${updated}${closeQ}${suffix}`;
+        }
+    );
+
+    if (changed) {
+        fs.writeFileSync(workflowPath, content, 'utf8');
+        trackChange(
+            `**.github/workflows/test-and-release.yml**: Updated single-value \`node-version\` entries to \`${MIN_NODE_JOB_VERSION}.x\``,
+            `**.github/workflows/test-and-release.yml**: Einzelne \`node-version\`-Einträge auf \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert`
+        );
+    } else {
+        console.log(`ⓘ No node-version updates needed in ${workflowPath}.`);
+    }
+}
+
+/**
  * Remove /.github/workflows/dependabot-auto-merge.yml.OLD if present
  */
 function removeOldWorkflowFile() {
@@ -986,6 +1053,12 @@ function buildExplanations() {
     if (hasReleaseConfigChange) {
         en.push(`### Release Configuration\n\n\`.releaseconfig.json\` has been created or updated with the required plugin list (\`iobroker\`, \`license\`, \`manual-review\`). When a \`build\` script is present in \`package.json\`, the \`exec.before_commit\` entry is set to \`npm run build\` so the build output is always up to date before a release commit is made.`);
         de.push(`### Release-Konfiguration\n\n\`.releaseconfig.json\` wurde mit der erforderlichen Plugin-Liste (\`iobroker\`, \`license\`, \`manual-review\`) erstellt oder aktualisiert. Wenn in \`package.json\` ein \`build\`-Skript vorhanden ist, wird der Eintrag \`exec.before_commit\` auf \`npm run build\` gesetzt, damit der Build-Output vor einem Release-Commit stets aktuell ist.`);
+    }
+
+    const hasWorkflowNodeVersionChange = appliedChanges.en.some(c => c.includes('test-and-release.yml') && c.includes('node-version'));
+    if (hasWorkflowNodeVersionChange) {
+        en.push(`### Workflow Node.js Version\n\nSingle-value \`node-version\` entries in \`.github/workflows/test-and-release.yml\` have been updated to \`${MIN_NODE_JOB_VERSION}.x\`. This covers both bare values (\`node-version: 20.x\`) and single-element matrix arrays (\`node-version: [14.x]\`). Multi-element matrix arrays (\`[18.x, 20.x, 22.x]\`), matrix references (\`\${{ matrix.* }}\`), non-numeric values, and versions already at or above ${MIN_NODE_JOB_VERSION} are left untouched.`);
+        de.push(`### Node.js-Version im Workflow\n\nEinzelne \`node-version\`-Einträge in \`.github/workflows/test-and-release.yml\` wurden auf \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert. Das betrifft sowohl direkte Werte (\`node-version: 20.x\`) als auch einelementige Matrix-Arrays (\`node-version: [14.x]\`). Mehrelementige Matrix-Arrays (\`[18.x, 20.x, 22.x]\`), Matrix-Referenzen (\`\${{ matrix.* }}\`), nicht-numerische Werte sowie Versionen, die bereits bei ${MIN_NODE_JOB_VERSION} oder höher lagen, werden nicht verändert.`);
     }
 
     const hasNpmDepChange = appliedChanges.en.some(c => c.includes('devDependencies') || (c.includes('dependencies') && !c.includes('js-controller') && !c.includes('admin')));
@@ -1261,6 +1334,7 @@ async function main() {
     ensureReleaseConfig();
     updateIoPackageJson();
     createChangelogOld();
+    updateWorkflowNodeVersion();
     removeOldWorkflowFile();
     setupAutoMergeConfig(autoMergeConfigContent);
     ensureWorkflow('.github/workflows/automerge-dependabot.yml', automergeDependabotWorkflowContent);
