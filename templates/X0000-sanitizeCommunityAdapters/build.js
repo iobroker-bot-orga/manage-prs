@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const https = require('node:https');
 const { execSync } = require('node:child_process');
+const yaml = require('js-yaml');
 
 // Constants
 const COPYRIGHT_YEAR = '2026';
@@ -985,8 +986,8 @@ function buildExplanations() {
 
     const hasWorkflowNodeVersionChange = appliedChanges.en.some(c => c.includes('test-and-release.yml') && c.includes('node-version'));
     if (hasWorkflowNodeVersionChange) {
-        en.push(`### Workflow Node.js Version\n\nSingle-value \`node-version\` entries in \`.github/workflows/test-and-release.yml\` have been updated to \`${MIN_NODE_JOB_VERSION}.x\`. Only concrete version numbers below ${MIN_NODE_JOB_VERSION} were changed; matrix-based references (\`\${{ matrix.* }}\`) and versions already at or above ${MIN_NODE_JOB_VERSION} were left untouched.`);
-        de.push(`### Node.js-Version im Workflow\n\nEinzelne \`node-version\`-Einträge in \`.github/workflows/test-and-release.yml\` wurden auf \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert. Nur konkrete Versionsnummern unterhalb von ${MIN_NODE_JOB_VERSION} wurden geändert; matrixbasierte Referenzen (\`\${{ matrix.* }}\`) und Versionen, die bereits bei ${MIN_NODE_JOB_VERSION} oder höher lagen, wurden nicht verändert.`);
+        en.push(`### Workflow Node.js Version\n\n\`.github/workflows/test-and-release.yml\` has been updated to use Node.js \`${MIN_NODE_JOB_VERSION}.x\`. Jobs that had a \`strategy.matrix\` with only a single \`node-version\` entry (e.g. \`[14.x]\`) had the pointless matrix block removed entirely; \`node-version\` is now set directly in the step. Direct \`node-version\` values below ${MIN_NODE_JOB_VERSION} in steps were also updated. Multi-element matrix arrays and versions already at or above ${MIN_NODE_JOB_VERSION} were not changed.`);
+        de.push(`### Node.js-Version im Workflow\n\n\`.github/workflows/test-and-release.yml\` wurde auf Node.js \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert. Jobs mit einem \`strategy.matrix\`, das nur einen einzigen \`node-version\`-Eintrag enthielt (z.B. \`[14.x]\`), wurden bereinigt: der überflüssige Matrix-Block wurde entfernt und \`node-version\` direkt im Step gesetzt. Direkte \`node-version\`-Werte unterhalb von ${MIN_NODE_JOB_VERSION} in Steps wurden ebenfalls aktualisiert. Mehrelementige Matrix-Arrays und Versionen ab ${MIN_NODE_JOB_VERSION} wurden nicht verändert.`);
     }
 
     const hasReleaseConfigChange = appliedChanges.en.some(c => c.includes('.releaseconfig.json'));
@@ -1206,41 +1207,108 @@ function updateWorkflowNodeVersion() {
         return;
     }
 
-    let content = fs.readFileSync(workflowPath, 'utf8');
+    let workflow;
+    try {
+        workflow = yaml.load(fs.readFileSync(workflowPath, 'utf8'));
+    } catch (err) {
+        console.error(`❌ Could not parse ${workflowPath}: ${err.message}`);
+        return;
+    }
+
+    if (!workflow || !workflow.jobs) {
+        console.log(`ⓘ No jobs found in ${workflowPath}, skipping.`);
+        return;
+    }
+
     let changed = false;
 
-    // Matches lines like:
-    //   node-version: 20
-    //   node-version: '20.x'
-    //   node-version: "20.18.0"
-    // Does NOT match matrix references (${{…}}) or non-numeric values (lts/*, node)
-    const re = /^(\s*node-version:\s*)(['"]?)(\d[\d.x]*)(['"]?)(\s*(?:#.*)?)$/gm;
+    // Returns the bumped version string, or null when no change needed.
+    function bumpVersion(version) {
+        const str = String(version);
+        const major = parseInt(str.split('.')[0], 10);
+        if (isNaN(major) || major >= MIN_NODE_JOB_VERSION) return null;
+        return `${MIN_NODE_JOB_VERSION}.x`;
+    }
 
-    content = content.replace(re, (match, prefix, openQuote, version, closeQuote, suffix) => {
-        const major = parseInt(version.split('.')[0], 10);
-        if (isNaN(major)) return match;
+    // Regex that matches any ${{ matrix.<key> }} expression
+    const matrixRefRe = /^\$\{\{\s*matrix\.[^}]+\}\}$/;
 
-        if (major >= MIN_NODE_JOB_VERSION) {
-            console.log(`ⓘ node-version "${version}" is already >= ${MIN_NODE_JOB_VERSION}, skipping.`);
-            return match;
+    for (const [jobName, job] of Object.entries(workflow.jobs)) {
+        if (!job) continue;
+
+        const matrix = job.strategy && job.strategy.matrix;
+
+        // ── Case 1: job has a strategy.matrix ────────────────────────────────
+        if (matrix) {
+            const nodeVersionEntry = matrix['node-version'];
+            const isArray = Array.isArray(nodeVersionEntry);
+
+            if (isArray) {
+                const matrixKeys = Object.keys(matrix);
+                const isNodeOnly = matrixKeys.length === 1 && matrixKeys[0] === 'node-version';
+
+                if (nodeVersionEntry.length === 1 && isNodeOnly) {
+                    // Single-element, node-version-only matrix → remove strategy entirely
+                    // and replace matrix references in steps with a direct version.
+                    const original = String(nodeVersionEntry[0]);
+                    const direct = bumpVersion(original) || original;
+
+                    if (Array.isArray(job.steps)) {
+                        for (const step of job.steps) {
+                            if (step.with && step.with['node-version'] !== undefined) {
+                                const nv = String(step.with['node-version']);
+                                if (matrixRefRe.test(nv.trim())) {
+                                    step.with['node-version'] = direct;
+                                }
+                            }
+                        }
+                    }
+
+                    delete job.strategy;
+                    console.log(`✔️ Job "${jobName}": removed single-element matrix, set node-version to "${direct}".`);
+                    changed = true;
+
+                } else if (nodeVersionEntry.length === 1 && !isNodeOnly) {
+                    // Single-element node-version inside a mixed matrix → just update the version value
+                    const updated = bumpVersion(nodeVersionEntry[0]);
+                    if (updated) {
+                        matrix['node-version'][0] = updated;
+                        console.log(`✔️ Job "${jobName}": updated node-version[0] to "${updated}".`);
+                        changed = true;
+                    }
+                }
+                // multi-element arrays → untouched
+            }
         }
 
-        const quote = openQuote || '';
-        const newVersion = `${MIN_NODE_JOB_VERSION}.x`;
-        changed = true;
-        console.log(`✔️ Updated node-version from "${version}" to "${newVersion}" in ${workflowPath}.`);
-        return `${prefix}${quote}${newVersion}${quote}${suffix}`;
-    });
-
-    if (changed) {
-        fs.writeFileSync(workflowPath, content, 'utf8');
-        trackChange(
-            `**.github/workflows/test-and-release.yml**: Updated single-value \`node-version\` entries to \`${MIN_NODE_JOB_VERSION}.x\``,
-            `**.github/workflows/test-and-release.yml**: Einzelne \`node-version\`-Einträge auf \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert`
-        );
-    } else {
-        console.log(`ⓘ No node-version updates needed in ${workflowPath}.`);
+        // ── Case 2: direct node-version in a step (no matrix reference) ──────
+        if (Array.isArray(job.steps)) {
+            for (const step of job.steps) {
+                if (step.with && step.with['node-version'] !== undefined) {
+                    const nv = String(step.with['node-version']);
+                    if (!matrixRefRe.test(nv.trim())) {
+                        const updated = bumpVersion(nv.trim());
+                        if (updated) {
+                            step.with['node-version'] = updated;
+                            console.log(`✔️ Job "${jobName}" step "${step.name || '?'}": updated direct node-version to "${updated}".`);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    if (!changed) {
+        console.log(`ⓘ No node-version updates needed in ${workflowPath}.`);
+        return;
+    }
+
+    fs.writeFileSync(workflowPath, yaml.dump(workflow, { lineWidth: -1, noRefs: true }), 'utf8');
+    trackChange(
+        `**.github/workflows/test-and-release.yml**: Fixed node-version — removed pointless single-element matrix blocks and updated versions to \`${MIN_NODE_JOB_VERSION}.x\``,
+        `**.github/workflows/test-and-release.yml**: node-version korrigiert — sinnlose einelementige Matrix-Blöcke entfernt und Versionen auf \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert`
+    );
 }
 
 /**
