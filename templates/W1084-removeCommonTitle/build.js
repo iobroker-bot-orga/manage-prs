@@ -46,13 +46,37 @@ if (ioPackage.common?.title === undefined) {
 
 console.log(`ⓘ Found common.title attribute`);
 
-// Check if common.titleLang exists
+// Check if common.titleLang exists; if not, create it from common.title
 if (ioPackage.common?.titleLang === undefined) {
-    console.log(`⚠️ common.titleLang does not exist, cannot remove common.title. Both attributes are required for this fix.`);
-    process.exit(0);
-}
+    console.log(`ⓘ common.titleLang does not exist, creating it from common.title`);
 
-console.log(`✔️ Found common.titleLang attribute`);
+    const titleValue = ioPackage.common.title;
+    const supportedLanguages = ['en', 'de', 'ru', 'pt', 'nl', 'fr', 'it', 'es', 'pl', 'uk', 'zh-cn'];
+    const titleLang = {};
+    for (const lang of supportedLanguages) {
+        titleLang[lang] = titleValue;
+    }
+
+    ioPackage.common.titleLang = titleLang;
+
+    // Re-serialize the whole file since we're adding a new key
+    const updatedContent = JSON.stringify(ioPackage, null, 4) + '\n';
+
+    try {
+        JSON.parse(updatedContent);
+    } catch (error) {
+        console.error(`❌ Generated invalid JSON: ${error.message}`);
+        process.exit(1);
+    }
+
+    fs.writeFileSync(ioPackagePath, updatedContent, 'utf8');
+    console.log(`✔️ Created common.titleLang with title value for all supported languages`);
+
+    // Re-read for subsequent title removal processing
+    originalContent = fs.readFileSync(ioPackagePath, 'utf8');
+} else {
+    console.log(`✔️ Found common.titleLang attribute`);
+}
 
 // Both attributes exist, proceed with removal of common.title
 console.log(`ⓘ Removing common.title attribute`);
