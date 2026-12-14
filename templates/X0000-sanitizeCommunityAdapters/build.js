@@ -832,10 +832,10 @@ function removeOldWorkflowFile() {
 }
 
 /**
- * Create .github/automerge-dependabot from example file if not present
+ * Create .github/auto-merge.yml from example file if not present
  */
 function setupAutoMergeConfig(exampleContent) {
-    const configPath = '.github/automerge-dependabot';
+    const configPath = '.github/auto-merge.yml';
     const githubDir = '.github';
 
     if (fs.existsSync(configPath)) {
