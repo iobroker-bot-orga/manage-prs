@@ -982,6 +982,12 @@ function buildExplanations() {
         de.push(`### Changelog-Verwaltung\n\nCHANGELOG_OLD.md wurde erstellt, um ältere Changelog-Einträge zu speichern und das Haupt-Changelog in README.md übersichtlich zu halten.`);
     }
 
+    const hasReleaseConfigChange = appliedChanges.en.some(c => c.includes('.releaseconfig.json'));
+    if (hasReleaseConfigChange) {
+        en.push(`### Release Configuration\n\n\`.releaseconfig.json\` has been created or updated with the required plugin list (\`iobroker\`, \`license\`, \`manual-review\`). When a \`build\` script is present in \`package.json\`, the \`exec.before_commit\` entry is set to \`npm run build\` so the build output is always up to date before a release commit is made.`);
+        de.push(`### Release-Konfiguration\n\n\`.releaseconfig.json\` wurde mit der erforderlichen Plugin-Liste (\`iobroker\`, \`license\`, \`manual-review\`) erstellt oder aktualisiert. Wenn in \`package.json\` ein \`build\`-Skript vorhanden ist, wird der Eintrag \`exec.before_commit\` auf \`npm run build\` gesetzt, damit der Build-Output vor einem Release-Commit stets aktuell ist.`);
+    }
+
     const hasNpmDepChange = appliedChanges.en.some(c => c.includes('devDependencies') || (c.includes('dependencies') && !c.includes('js-controller') && !c.includes('admin')));
     if (hasNpmDepChange) {
         en.push(`### npm Dependency Updates\n\nCertain npm packages in \`devDependencies\` and/or \`dependencies\` have been added or updated to the latest available version. The \`package-lock.json\` has been regenerated accordingly. Keeping these packages up to date ensures compatibility with current tooling and reduces security exposure from outdated transitive dependencies.`);
@@ -1097,6 +1103,90 @@ function updateNpmDependencies(latestVersions) {
 }
 
 /**
+ * Ensure .releaseconfig.json exists with the required plugins and, when a
+ * 'build' script is present in package.json, the exec.before_commit entry.
+ */
+function ensureReleaseConfig() {
+    const configPath = '.releaseconfig.json';
+
+    // Required plugins (order preserved, duplicates ignored)
+    const REQUIRED_PLUGINS = ['iobroker', 'license', 'manual-review'];
+
+    // Detect whether package.json defines a 'build' script
+    const packageJsonPath = './package.json';
+    let hasBuildScript = false;
+    if (fs.existsSync(packageJsonPath)) {
+        try {
+            const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+            hasBuildScript = !!(pkg.scripts && pkg.scripts.build);
+        } catch (_) {
+            // ignore parse errors — we just won't add exec
+        }
+    }
+
+    // Load existing config or start fresh
+    let config = {};
+    let existed = false;
+    if (fs.existsSync(configPath)) {
+        existed = true;
+        try {
+            config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        } catch (err) {
+            console.error(`❌ Could not parse ${configPath}: ${err.message} — will overwrite.`);
+            config = {};
+        }
+    }
+
+    const before = JSON.stringify(config);
+
+    // Ensure plugins array contains all required entries (append missing ones)
+    if (!Array.isArray(config.plugins)) {
+        config.plugins = [];
+    }
+    for (const plugin of REQUIRED_PLUGINS) {
+        if (!config.plugins.includes(plugin)) {
+            config.plugins.push(plugin);
+            console.log(`✔️ Added plugin "${plugin}" to ${configPath}.`);
+        }
+    }
+
+    // Ensure exec.before_commit when a build script exists
+    if (hasBuildScript) {
+        if (!config.exec) {
+            config.exec = {};
+        }
+        if (config.exec.before_commit !== 'npm run build') {
+            config.exec.before_commit = 'npm run build';
+            console.log(`✔️ Set exec.before_commit = "npm run build" in ${configPath}.`);
+        }
+    } else {
+        console.log(`ⓘ No 'build' script in package.json — exec.before_commit not added.`);
+    }
+
+    const after = JSON.stringify(config);
+    if (after === before && existed) {
+        console.log(`ⓘ ${configPath} already up to date, no changes needed.`);
+        return;
+    }
+
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
+
+    if (!existed) {
+        console.log(`✔️ Created ${configPath}.`);
+        trackChange(
+            `**.releaseconfig.json**: Created release configuration file`,
+            `**.releaseconfig.json**: Release-Konfigurationsdatei erstellt`
+        );
+    } else {
+        console.log(`✔️ Updated ${configPath}.`);
+        trackChange(
+            `**.releaseconfig.json**: Updated release configuration (plugins / exec)`,
+            `**.releaseconfig.json**: Release-Konfiguration aktualisiert (plugins / exec)`
+        );
+    }
+}
+
+/**
  * Regenerate package-lock.json without touching node_modules
  */
 function regeneratePackageLock() {
@@ -1168,6 +1258,7 @@ async function main() {
     updateLicense();
     updatePackageJson();
     updateNpmDependencies(latestVersions);
+    ensureReleaseConfig();
     updateIoPackageJson();
     createChangelogOld();
     removeOldWorkflowFile();
