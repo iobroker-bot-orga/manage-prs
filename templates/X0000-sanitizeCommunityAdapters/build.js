@@ -13,6 +13,7 @@ const COPYRIGHT_YEAR = '2026';
 const JS_CONTROLLER_VERSION = '7.2.5';
 const ADMIN_VERSION = '8.3.5';
 const MIN_NODEJS_VERSION = '22.19.0';
+const MIN_NODE_JOB_VERSION = 24; // minimum major Node.js version for single-value job steps
 
 const COMMUNITY_ADAPTERS_NAME = 'iobroker-community-adapters';
 const COMMUNITY_ADAPTERS_EMAIL = 'iobroker-community-adapters@gmx.de';
@@ -982,6 +983,12 @@ function buildExplanations() {
         de.push(`### Changelog-Verwaltung\n\nCHANGELOG_OLD.md wurde erstellt, um ältere Changelog-Einträge zu speichern und das Haupt-Changelog in README.md übersichtlich zu halten.`);
     }
 
+    const hasWorkflowNodeVersionChange = appliedChanges.en.some(c => c.includes('test-and-release.yml') && c.includes('node-version'));
+    if (hasWorkflowNodeVersionChange) {
+        en.push(`### Workflow Node.js Version\n\nSingle-value \`node-version\` entries in \`.github/workflows/test-and-release.yml\` have been updated to \`${MIN_NODE_JOB_VERSION}.x\`. Only concrete version numbers below ${MIN_NODE_JOB_VERSION} were changed; matrix-based references (\`\${{ matrix.* }}\`) and versions already at or above ${MIN_NODE_JOB_VERSION} were left untouched.`);
+        de.push(`### Node.js-Version im Workflow\n\nEinzelne \`node-version\`-Einträge in \`.github/workflows/test-and-release.yml\` wurden auf \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert. Nur konkrete Versionsnummern unterhalb von ${MIN_NODE_JOB_VERSION} wurden geändert; matrixbasierte Referenzen (\`\${{ matrix.* }}\`) und Versionen, die bereits bei ${MIN_NODE_JOB_VERSION} oder höher lagen, wurden nicht verändert.`);
+    }
+
     const hasReleaseConfigChange = appliedChanges.en.some(c => c.includes('.releaseconfig.json'));
     if (hasReleaseConfigChange) {
         en.push(`### Release Configuration\n\n\`.releaseconfig.json\` has been created or updated with the required plugin list (\`iobroker\`, \`license\`, \`manual-review\`). When a \`build\` script is present in \`package.json\`, the \`exec.before_commit\` entry is set to \`npm run build\` so the build output is always up to date before a release commit is made.`);
@@ -1187,6 +1194,56 @@ function ensureReleaseConfig() {
 }
 
 /**
+ * Update single-value node-version entries in test-and-release.yml to at least
+ * MIN_NODE_JOB_VERSION.  Matrix references (${{ matrix.* }}) and non-numeric
+ * values (lts/*, node, etc.) are intentionally left untouched.
+ */
+function updateWorkflowNodeVersion() {
+    const workflowPath = '.github/workflows/test-and-release.yml';
+
+    if (!fs.existsSync(workflowPath)) {
+        console.log(`ⓘ ${workflowPath} does not exist, skipping node-version update.`);
+        return;
+    }
+
+    let content = fs.readFileSync(workflowPath, 'utf8');
+    let changed = false;
+
+    // Matches lines like:
+    //   node-version: 20
+    //   node-version: '20.x'
+    //   node-version: "20.18.0"
+    // Does NOT match matrix references (${{…}}) or non-numeric values (lts/*, node)
+    const re = /^(\s*node-version:\s*)(['"]?)(\d[\d.x]*)(['"]?)(\s*(?:#.*)?)$/gm;
+
+    content = content.replace(re, (match, prefix, openQuote, version, closeQuote, suffix) => {
+        const major = parseInt(version.split('.')[0], 10);
+        if (isNaN(major)) return match;
+
+        if (major >= MIN_NODE_JOB_VERSION) {
+            console.log(`ⓘ node-version "${version}" is already >= ${MIN_NODE_JOB_VERSION}, skipping.`);
+            return match;
+        }
+
+        const quote = openQuote || '';
+        const newVersion = `${MIN_NODE_JOB_VERSION}.x`;
+        changed = true;
+        console.log(`✔️ Updated node-version from "${version}" to "${newVersion}" in ${workflowPath}.`);
+        return `${prefix}${quote}${newVersion}${quote}${suffix}`;
+    });
+
+    if (changed) {
+        fs.writeFileSync(workflowPath, content, 'utf8');
+        trackChange(
+            `**.github/workflows/test-and-release.yml**: Updated single-value \`node-version\` entries to \`${MIN_NODE_JOB_VERSION}.x\``,
+            `**.github/workflows/test-and-release.yml**: Einzelne \`node-version\`-Einträge auf \`${MIN_NODE_JOB_VERSION}.x\` aktualisiert`
+        );
+    } else {
+        console.log(`ⓘ No node-version updates needed in ${workflowPath}.`);
+    }
+}
+
+/**
  * Regenerate package-lock.json without touching node_modules
  */
 function regeneratePackageLock() {
@@ -1261,6 +1318,7 @@ async function main() {
     ensureReleaseConfig();
     updateIoPackageJson();
     createChangelogOld();
+    updateWorkflowNodeVersion();
     removeOldWorkflowFile();
     setupAutoMergeConfig(autoMergeConfigContent);
     ensureWorkflow('.github/workflows/automerge-dependabot.yml', automergeDependabotWorkflowContent);
