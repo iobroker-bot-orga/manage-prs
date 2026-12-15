@@ -50,6 +50,8 @@ if (!fs.existsSync(dependabotPath)) {
         "      timezone: 'Europe/Berlin'",
         `      cronjob: '${newCron}'`,
         "    open-pull-requests-limit: 25",
+        "    cooldown:",
+        "      default-days: 7",
         "    ignore:",
         "      - dependency-name: '@types/node'",
         "        update-types:",
@@ -75,7 +77,7 @@ if (!fs.existsSync(dependabotPath)) {
         schedule: false, limit: false, timezone: false, multiDir: false, syntax: false,
         quotes: false, mergeNpm: false, ignoreTypesNode: false, addGithubActions: false,
         githubActionsCooldown: false, reorder: false, blankLines: false,
-        setupNew: true,
+        setupNew: true, npmCooldown: false,
     };
     updatePrBody(appliedNew);
     console.log(`\n✔️ processing completed (template: ${templateName}, repository: ${repositoryName})`);
@@ -126,6 +128,7 @@ const applied = {
     reorder: false,              // (10) blocks reordered: npm first, github-actions second
     blankLines: false,           // (11) blank line added before each - package-ecosystem: block
     setupNew: false,             // (12) new dependabot.yml created from scratch
+    npmCooldown: false,          // (13) cooldown default-days: 7 added/updated in npm block
 };
 
 /**
@@ -342,6 +345,23 @@ for (let index = 0; index < updatesNode.items.length; index++) {
             applied.ignoreTypesNode = true;
         }
 
+        // (13) Add cooldown: default-days: 7 to npm block
+        const npmCooldownNode = update.get('cooldown', /* keepNode */ true);
+        if (!npmCooldownNode) {
+            update.set('cooldown', doc.createNode({ 'default-days': 7 }));
+            console.log('✔️ Added cooldown: default-days: 7 to npm block');
+            applied.npmCooldown = true;
+        } else {
+            const npmDefaultDays = npmCooldownNode.get('default-days');
+            if (npmDefaultDays === undefined || npmDefaultDays === null || npmDefaultDays < 7) {
+                npmCooldownNode.set('default-days', 7);
+                console.log('✔️ Updated cooldown default-days to 7 in npm block');
+                applied.npmCooldown = true;
+            } else {
+                console.log(`ⓘ npm cooldown default-days is ${npmDefaultDays}, no change needed`);
+            }
+        }
+
     } else if (ecosystem === 'github-actions') {
         // github-actions: limit stays at 15
         const currentLimit = update.get('open-pull-requests-limit');
@@ -546,6 +566,11 @@ function updatePrBody(appliedChanges) {
             flag: 'githubActionsCooldown',
             en: '**GitHub Actions Cooldown**: Adds or updates `cooldown: default-days: 7` in the `github-actions` block. This prevents Dependabot from opening pull requests for GitHub Actions updates that were recently published, reducing noise from rapid patch releases.',
             de: '**GitHub Actions Cooldown**: Fügt `cooldown: default-days: 7` im `github-actions`-Block hinzu oder aktualisiert diesen. Dadurch werden Pull Requests für kürzlich veröffentlichte GitHub Actions Updates verhindert, was das Rauschen durch schnelle Patch-Releases reduziert.',
+        },
+        {
+            flag: 'npmCooldown',
+            en: '**npm Cooldown**: Adds or updates `cooldown: default-days: 7` in the `npm` block. This prevents Dependabot from opening pull requests for npm package updates that were recently published, reducing noise from rapid patch releases.',
+            de: '**npm Cooldown**: Fügt `cooldown: default-days: 7` im `npm`-Block hinzu oder aktualisiert diesen. Dadurch werden Pull Requests für kürzlich veröffentlichte npm-Paket-Updates verhindert, was das Rauschen durch schnelle Patch-Releases reduziert.',
         },
         {
             flag: 'reorder',
