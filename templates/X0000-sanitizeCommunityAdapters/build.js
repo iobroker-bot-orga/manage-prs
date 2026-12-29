@@ -30,7 +30,6 @@ const REQUIRED_DEV_DEPENDENCIES = [
     '@alcalzone/release-script-plugin-license',
     '@alcalzone/release-script-plugin-manual-review',
     '@iobroker/adapter-dev',
-    '@iobroker/eslint-config',
     '@iobroker/testing',
     '@iobroker/types',
 ];
