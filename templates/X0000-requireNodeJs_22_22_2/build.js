@@ -1,6 +1,6 @@
 'use strict';
 
-const REQUIRED_NODE_VERSION = '22.19.0';
+const REQUIRED_NODE_VERSION = '22.22.2';
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -81,6 +81,34 @@ function getLineEndPosition(content, lineEnd) {
     return newlinePosition === -1 ? content.length : newlinePosition + 1;
 }
 
+function removeOutdatedNodeEntries(content, entry) {
+    // Remove older 'Adapter requires node.js >= x.y.z now' entries from the WORK IN PROGRESS
+    // section only; entries belonging to released versions are never touched.
+    const searchable = createSearchableContent(content);
+    const header = searchable.match(/^###\s+\*\*WORK IN PROGRESS\*\*[ \t]*$/im);
+    if (!header) return content;
+
+    const blockStart = header.index + header[0].length;
+    const rest = searchable.slice(blockStart);
+    const nextHeading = rest.match(/^#{1,3}\s/m);
+    const blockEnd = nextHeading ? blockStart + nextHeading.index : content.length;
+
+    const outdated = /^\s*[-*]\s.*adapter\s+requires\s+node(?:\.?js)?\s*>=?\s*v?\d+(?:\.\d+){0,2}(?:\.x)?\s+now\b/i;
+    const lines = content.slice(blockStart, blockEnd).split('\n');
+    const seen = new Set();
+    const kept = lines.filter((line, idx) => {
+        const lineStart = blockStart + lines.slice(0, idx).reduce((sum, l) => sum + l.length + 1, 0);
+        if (searchable.slice(lineStart, lineStart + line.length) !== line) return true; // inside a comment
+        if (!outdated.test(line)) return true;
+        if (line.trim() === entry.trim() && !seen.has(entry)) {
+            seen.add(entry);
+            return true;
+        }
+        return false;
+    });
+    return content.slice(0, blockStart) + kept.join('\n') + content.slice(blockEnd);
+}
+
 function updateReadmeChangelog(entry) {
     const readmePath = './README.md';
     if (!fs.existsSync(readmePath)) {
@@ -88,7 +116,7 @@ function updateReadmeChangelog(entry) {
         return;
     }
 
-    const readmeContent = fs.readFileSync(readmePath, 'utf8');
+    const readmeContent = removeOutdatedNodeEntries(fs.readFileSync(readmePath, 'utf8'), entry);
     const searchableContent = createSearchableContent(readmeContent);
     const changelogMatch = searchableContent.match(/^##\s+Changelog\b[^\r\n]*/im);
     const workInProgressHeader = '### **WORK IN PROGRESS**';
